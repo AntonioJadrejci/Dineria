@@ -1,6 +1,8 @@
+from datetime import datetime
 from decimal import Decimal
+from uuid import UUID as PythonUUID
 
-from sqlalchemy import Column, ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy import Column, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -18,9 +20,11 @@ class Restaurant(Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     categories: Mapped[list["Category"]] = relationship(
-    back_populates="restaurant",
-    passive_deletes=True
-)
+        back_populates="restaurant", passive_deletes=True
+    )
+    tables: Mapped[list["RestaurantTable"]] = relationship(
+        back_populates="restaurant", passive_deletes=True
+    )
 
 
 class Category(Base):
@@ -28,19 +32,10 @@ class Category(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
+    restaurant_id: Mapped[int] = mapped_column(ForeignKey("restaurants.id"), nullable=False)
 
-    restaurant_id: Mapped[int] = mapped_column(
-        ForeignKey("restaurants.id"),
-        nullable=False
-    )
-
-    restaurant: Mapped["Restaurant"] = relationship(
-        back_populates="categories"
-    )
-
-    products: Mapped[list["Product"]] = relationship(
-        back_populates="category"
-    )
+    restaurant: Mapped["Restaurant"] = relationship(back_populates="categories")
+    products: Mapped[list["Product"]] = relationship(back_populates="category")
 
 
 class Product(Base):
@@ -50,29 +45,59 @@ class Product(Base):
     name: Mapped[str] = mapped_column(String(150), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     price: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    category_id: Mapped[int] = mapped_column(ForeignKey("categories.id"), nullable=False)
 
-    image_url: Mapped[str | None] = mapped_column(
-        String(500),
-        nullable=True
-    )
-
-    category_id: Mapped[int] = mapped_column(
-        ForeignKey("categories.id"),
-        nullable=False
-    )
-
-    category: Mapped["Category"] = relationship(
-        back_populates="products"
-    )
+    category: Mapped["Category"] = relationship(back_populates="products")
 
 
 class RestaurantAdmin(Base):
     __tablename__ = "restaurant_admins"
 
     id = Column(Integer, primary_key=True, index=True)
-    restaurant_id = Column(
-        Integer,
-        ForeignKey("restaurants.id"),
+    restaurant_id = Column(Integer, ForeignKey("restaurants.id"), nullable=False)
+    user_id = Column(UUID(as_uuid=True), nullable=False)
+
+
+class RestaurantTable(Base):
+    __tablename__ = "restaurant_tables"
+
+    __table_args__ = (
+        UniqueConstraint(
+            "restaurant_id",
+            "table_number",
+            name="restaurant_tables_unique_number"
+        ),
+        UniqueConstraint(
+            "qr_token",
+            name="restaurant_tables_unique_token"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+
+    restaurant_id: Mapped[int] = mapped_column(
+        ForeignKey("restaurants.id", ondelete="CASCADE"),
         nullable=False
     )
-    user_id = Column(UUID(as_uuid=True), nullable=False)
+
+    table_number: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False
+    )
+
+    qr_token: Mapped[PythonUUID] = mapped_column(
+        UUID(as_uuid=True),
+        nullable=False,
+        server_default=func.gen_random_uuid()
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now()
+    )
+
+    restaurant: Mapped["Restaurant"] = relationship(
+        back_populates="tables"
+    )

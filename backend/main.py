@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from auth import get_current_user, require_restaurant_access
 from database import get_db, test_connection
-from models import Category, Product, Restaurant, RestaurantAdmin
+from models import Category, Product, Restaurant, RestaurantAdmin, RestaurantTable
 from schemas import (
     CategoryCreate,
     CategoryResponse,
@@ -22,6 +22,8 @@ from schemas import (
     RestaurantCreate,
     RestaurantMenuResponse,
     RestaurantResponse,
+    RestaurantTableCreate,
+    RestaurantTableResponse,
 )
 from storage import BUCKET_NAME, supabase
 
@@ -428,3 +430,70 @@ def delete_my_account(
             status_code=502,
             detail="Restorani su obrisani, ali brisanje korisnickog racuna nije uspjelo. Pokusaj ponovno."
         ) from exc
+
+
+# RESTAURANT TABLES
+
+@app.get("/api/restaurants/{restaurant_id}/tables", response_model=list[RestaurantTableResponse])
+def get_restaurant_tables(
+    restaurant_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    restaurant = db.get(Restaurant, restaurant_id)
+    if restaurant is None:
+        raise HTTPException(status_code=404, detail="Restoran nije pronađen.")
+    require_restaurant_access(restaurant.id, user, db)
+    statement = (
+        select(RestaurantTable)
+        .where(RestaurantTable.restaurant_id == restaurant_id)
+        .order_by(RestaurantTable.table_number)
+    )
+    return db.scalars(statement).all()
+
+
+@app.post(
+    "/api/restaurants/{restaurant_id}/tables",
+    response_model=RestaurantTableResponse,
+    status_code=201,
+)
+def create_restaurant_table(
+    restaurant_id: int,
+    table_data: RestaurantTableCreate,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    restaurant = db.get(Restaurant, restaurant_id)
+    if restaurant is None:
+        raise HTTPException(status_code=404, detail="Restoran nije pronađen.")
+    require_restaurant_access(restaurant.id, user, db)
+
+    new_table = RestaurantTable(
+        restaurant_id=restaurant_id,
+        table_number=table_data.table_number,
+    )
+    try:
+        db.add(new_table)
+        db.commit()
+        db.refresh(new_table)
+    except IntegrityError as error:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Stol s tim brojem već postoji u restoranu.",
+        ) from error
+    return new_table
+
+
+@app.delete("/api/tables/{table_id}", status_code=204)
+def delete_restaurant_table(
+    table_id: int,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    table = db.get(RestaurantTable, table_id)
+    if table is None:
+        raise HTTPException(status_code=404, detail="Stol nije pronađen.")
+    require_restaurant_access(table.restaurant_id, user, db)
+    db.delete(table)
+    db.commit()

@@ -3,6 +3,7 @@ import { ref, computed, onMounted } from 'vue'
 import { apiFetch, API_URL } from '../services/api'
 import QRCode from 'qrcode'
 import AppHeader from '../components/AppHeader.vue'
+import RestaurantTables from '../components/RestaurantTables.vue'
 
 
 const restaurantSlug = computed(() => restaurant.value?.slug ?? '')
@@ -851,6 +852,13 @@ onMounted(loadDashboard)
     </div>
   </div>
 </section>
+
+<!-- STOLOVI I NJIHOVI QR KODOVI -->
+<RestaurantTables
+  :key="restaurant.id"
+  :restaurant-id="restaurant.id"
+  :restaurant-slug="restaurant.slug"
+/>
 
 <!-- KATEGORIJE -->
 <section
