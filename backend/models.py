@@ -61,43 +61,43 @@ class RestaurantAdmin(Base):
 
 class RestaurantTable(Base):
     __tablename__ = "restaurant_tables"
-
     __table_args__ = (
-        UniqueConstraint(
-            "restaurant_id",
-            "table_number",
-            name="restaurant_tables_unique_number"
-        ),
-        UniqueConstraint(
-            "qr_token",
-            name="restaurant_tables_unique_token"
-        ),
+        UniqueConstraint("restaurant_id", "table_number", name="restaurant_tables_unique_number"),
+        UniqueConstraint("qr_token", name="restaurant_tables_unique_token"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-
     restaurant_id: Mapped[int] = mapped_column(
-        ForeignKey("restaurants.id", ondelete="CASCADE"),
-        nullable=False
+        ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False
     )
-
-    table_number: Mapped[int] = mapped_column(
-        Integer,
-        nullable=False
-    )
-
+    table_number: Mapped[int] = mapped_column(Integer, nullable=False)
     qr_token: Mapped[PythonUUID] = mapped_column(
-        UUID(as_uuid=True),
-        nullable=False,
-        server_default=func.gen_random_uuid()
+        UUID(as_uuid=True), nullable=False, server_default=func.gen_random_uuid()
     )
-
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        nullable=False,
-        server_default=func.now()
+        DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+    restaurant: Mapped["Restaurant"] = relationship(back_populates="tables")
 
-    restaurant: Mapped["Restaurant"] = relationship(
-        back_populates="tables"
-    )
+
+class Order(Base):
+    __tablename__ = "orders"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    restaurant_id: Mapped[int] = mapped_column(ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False)
+    table_id: Mapped[int | None] = mapped_column(ForeignKey("restaurant_tables.id", ondelete="SET NULL"))
+    table_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), server_default="pending", nullable=False)
+    total_price: Mapped[Decimal] = mapped_column(Numeric(16, 2), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    items: Mapped[list["OrderItem"]] = relationship(cascade="all, delete-orphan", back_populates="order")
+
+
+class OrderItem(Base):
+    __tablename__ = "order_items"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), nullable=False)
+    product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id", ondelete="SET NULL"))
+    product_name: Mapped[str] = mapped_column(String(150), nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    unit_price: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    order: Mapped["Order"] = relationship(back_populates="items")

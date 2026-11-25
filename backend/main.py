@@ -1,3 +1,4 @@
+from decimal import Decimal
 from io import BytesIO
 from uuid import UUID, uuid4
 
@@ -11,7 +12,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from auth import get_current_user, require_restaurant_access
 from database import get_db, test_connection
-from models import Category, Product, Restaurant, RestaurantAdmin, RestaurantTable
+from models import Category, Product, Restaurant, RestaurantAdmin, RestaurantTable, Order, OrderItem
 from schemas import (
     CategoryCreate,
     CategoryResponse,
@@ -24,6 +25,9 @@ from schemas import (
     RestaurantResponse,
     RestaurantTableCreate,
     RestaurantTableResponse,
+    TableContextResponse,
+    OrderCreate,
+    OrderResponse,
 )
 from storage import BUCKET_NAME, supabase
 
@@ -497,3 +501,67 @@ def delete_restaurant_table(
     require_restaurant_access(table.restaurant_id, user, db)
     db.delete(table)
     db.commit()
+
+
+# PUBLIC TABLE CONTEXT AND ORDERS
+
+def _resolve_table(slug: str, qr_token: UUID, db: Session, lock: bool = False):
+    statement = (select(RestaurantTable).join(Restaurant)
+                 .where(Restaurant.slug == slug, RestaurantTable.qr_token == qr_token))
+    if lock:
+        statement = statement.with_for_update(read=True, of=RestaurantTable)
+    table = db.scalar(statement)
+    if table is None:
+        raise HTTPException(status_code=404, detail="QR kod stola nije valjan za ovaj restoran.")
+    return table
+
+
+@app.get("/api/restaurants/{slug}/table-context", response_model=TableContextResponse)
+def get_table_context(slug: str, qr_token: UUID, db: Session = Depends(get_db)):
+    table = _resolve_table(slug, qr_token, db)
+    return {"restaurant_id": table.restaurant_id, "table_number": table.table_number}
+
+
+@app.post("/api/restaurants/{slug}/orders", response_model=OrderResponse, status_code=201)
+def create_order(slug: str, data: OrderCreate, db: Session = Depends(get_db)):
+    table = _resolve_table(slug, data.qr_token, db, lock=True)
+    quantities = {}
+    for item in data.items:
+        quantities[item.product_id] = quantities.get(item.product_id, 0) + item.quantity
+        if quantities[item.product_id] > 99:
+            raise HTTPException(status_code=422, detail="Najviše 99 komada istog proizvoda.")
+    products = db.scalars(
+        select(Product).join(Category)
+        .where(Category.restaurant_id == table.restaurant_id, Product.id.in_(quantities))
+        .order_by(Product.id).with_for_update(read=True, of=Product)
+    ).all()
+    if len(products) != len(quantities):
+        raise HTTPException(status_code=422, detail="Jedan ili više proizvoda nije dostupno u ovom restoranu.")
+    order = Order(restaurant_id=table.restaurant_id, table_id=table.id,
+                  table_number=table.table_number, status="pending", total_price=Decimal("0.00"))
+    for product in products:
+        quantity = quantities[product.id]
+        if product.price <= 0:
+            raise HTTPException(status_code=422, detail="Proizvod nema valjanu cijenu.")
+        order.items.append(OrderItem(product_id=product.id, product_name=product.name,
+                                     quantity=quantity, unit_price=product.price))
+        order.total_price += product.price * quantity
+    try:
+        db.add(order)
+        db.commit()
+        db.refresh(order)
+    except SQLAlchemyError as exc:
+        db.rollback()
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail="Spremanje narudžbe nije uspjelo.") from exc
+    return order
+
+
+@app.get("/api/restaurants/{restaurant_id}/orders", response_model=list[OrderResponse])
+def get_restaurant_orders(restaurant_id: int, db: Session = Depends(get_db), user=Depends(get_current_user)):
+    if db.get(Restaurant, restaurant_id) is None:
+        raise HTTPException(status_code=404, detail="Restoran nije pronađen.")
+    require_restaurant_access(restaurant_id, user, db)
+    return db.scalars(select(Order).where(Order.restaurant_id == restaurant_id)
+                      .options(selectinload(Order.items)).order_by(Order.id.desc()).limit(100)).all()

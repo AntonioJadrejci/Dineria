@@ -78,3 +78,41 @@ class RestaurantTableResponse(BaseModel):
     qr_token: UUID
     created_at: datetime
     model_config = ConfigDict(from_attributes=True)
+
+
+class TableContextResponse(BaseModel):
+    restaurant_id: int
+    table_number: int
+
+
+class OrderItemCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    product_id: int = Field(gt=0, strict=True)
+    quantity: int = Field(ge=1, le=99, strict=True)
+
+
+class OrderCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    qr_token: UUID
+    items: list[OrderItemCreate] = Field(min_length=1, max_length=50)
+
+
+class OrderItemResponse(BaseModel):
+    id: int
+    product_id: int | None
+    product_name: str
+    quantity: int
+    unit_price: Decimal
+    model_config = ConfigDict(from_attributes=True)
+
+
+class OrderResponse(BaseModel):
+    id: int
+    restaurant_id: int
+    table_id: int | None
+    table_number: int
+    status: str
+    total_price: Decimal
+    created_at: datetime
+    items: list[OrderItemResponse]
+    model_config = ConfigDict(from_attributes=True)
