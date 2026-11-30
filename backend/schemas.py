@@ -33,7 +33,11 @@ class CategoryResponse(CategoryCreate):
 class ProductCreate(BaseModel):
     name: str
     description: str | None = None
-    price: Decimal = Field(gt=0, max_digits=10, decimal_places=2)
+    price: Decimal = Field(
+        gt=0,
+        max_digits=10,
+        decimal_places=2
+    )
     category_id: int
     image_url: str | None = None
 
@@ -63,7 +67,12 @@ class ProductUpdate(BaseModel):
     name: str | None = None
     category_id: int | None = Field(default=None, gt=0)
     description: str | None = None
-    price: Decimal | None = Field(default=None, gt=0, max_digits=10, decimal_places=2)
+    price: Decimal | None = Field(
+        default=None,
+        gt=0,
+        max_digits=10,
+        decimal_places=2
+    )
     image_url: str | None = None
 
 
@@ -87,14 +96,19 @@ class TableContextResponse(BaseModel):
 
 class OrderItemCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
     product_id: int = Field(gt=0, strict=True)
     quantity: int = Field(ge=1, le=99, strict=True)
 
 
 class OrderCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
     qr_token: UUID
-    items: list[OrderItemCreate] = Field(min_length=1, max_length=50)
+    items: list[OrderItemCreate] = Field(
+        min_length=1,
+        max_length=50
+    )
 
 
 class OrderItemResponse(BaseModel):
@@ -103,6 +117,7 @@ class OrderItemResponse(BaseModel):
     product_name: str
     quantity: int
     unit_price: Decimal
+
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -115,4 +130,15 @@ class OrderResponse(BaseModel):
     total_price: Decimal
     created_at: datetime
     items: list[OrderItemResponse]
+
     model_config = ConfigDict(from_attributes=True)
+
+
+class OrderCreatedResponse(OrderResponse):
+    tracking_token: UUID
+
+
+class OrderTrackingRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tracking_token: UUID
