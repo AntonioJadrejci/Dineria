@@ -565,3 +565,71 @@ def get_restaurant_orders(restaurant_id: int, db: Session = Depends(get_db), use
     require_restaurant_access(restaurant_id, user, db)
     return db.scalars(select(Order).where(Order.restaurant_id == restaurant_id)
                       .options(selectinload(Order.items)).order_by(Order.id.desc()).limit(100)).all()
+
+from typing import Literal
+from pydantic import BaseModel
+
+
+class OrderStatusUpdate(BaseModel):
+    status: Literal[
+        "pending",
+        "accepted",
+        "preparing",
+        "ready",
+        "served",
+        "cancelled"
+    ]
+
+
+@app.patch(
+    "/api/orders/{order_id}/status",
+    response_model=OrderResponse
+)
+def update_order_status(
+    order_id: int,
+    data: OrderStatusUpdate,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user)
+):
+    order = db.scalar(
+        select(Order)
+        .where(Order.id == order_id)
+        .with_for_update()
+    )
+
+    if order is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Narudžba nije pronađena."
+        )
+
+    require_restaurant_access(
+        order.restaurant_id, user, db
+    )
+
+    allowed_transitions = {
+        "pending": ["accepted", "cancelled"],
+        "accepted": ["preparing", "cancelled"],
+        "preparing": ["ready", "cancelled"],
+        "ready": ["served", "cancelled"],
+        "served": [],
+        "cancelled": []
+    }
+
+    if data.status == order.status:
+        return order
+
+    if data.status not in allowed_transitions.get(
+        order.status, []
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Nedozvoljena promjena statusa."
+        )
+
+    order.status = data.status
+
+    db.commit()
+    db.refresh(order)
+
+    return order

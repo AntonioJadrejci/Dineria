@@ -97,7 +97,7 @@ watch([user, authReady], checkAccess)
 </script>
 
 <template>
-  <div class="min-h-screen bg-stone-50 text-stone-900" :class="table ? 'pb-28' : ''">
+  <div class="min-h-screen bg-stone-50 text-stone-900" :class="table && count ? 'pb-28' : ''">
     <AppHeader mode="menu" :menu-slug="restaurant?.slug ?? ''" :can-edit="canEdit" />
     <main class="mx-auto max-w-5xl px-5 py-8">
       <p v-if="loading" class="text-center text-stone-500">Učitavanje jelovnika...</p>
@@ -108,7 +108,6 @@ watch([user, authReady], checkAccess)
           <h2 class="mt-2 text-3xl font-bold sm:text-5xl">{{ restaurant.name }}</h2>
           <p class="mt-4 max-w-xl text-stone-600">{{ restaurant.description }}</p>
           <p v-if="table" class="mt-4 text-sm text-orange-800">Odaberite proizvode i naručite direktno sa stola.</p>
-          <button v-if="table" type="button" @click="cartOpen = true" class="mt-4 rounded-xl bg-orange-500 px-5 py-3 font-bold text-white">Košarica ({{ count }}) · {{ formatPrice(total) }}</button>
         </section>
         <p v-if="tableError" role="alert" class="mt-4 rounded-xl bg-red-50 p-4 text-sm text-red-700">{{ tableError }} Jelovnik možete pregledavati bez naručivanja.</p>
         <section v-if="receipt" role="status" class="mt-5 rounded-2xl border border-green-200 bg-green-50 p-5 text-green-800"><h3 class="font-bold">Narudžba #{{ receipt.id }} je zaprimljena!</h3><p class="mt-1 text-sm">Stol {{ receipt.table_number }} · {{ formatPrice(receipt.total_price) }}. Pričekajte potvrdu osoblja.</p></section>
@@ -139,13 +138,9 @@ watch([user, authReady], checkAccess)
       </template>
     </main>
     <footer class="border-t border-stone-200 py-6 text-center text-sm text-stone-400">Powered by Dineria</footer>
+    <div v-if="table && count && !cartOpen" class="fixed inset-x-0 bottom-0 z-30 border-t border-stone-200 bg-white p-4 shadow-lg"><button @click="cartOpen = true" class="mx-auto flex w-full max-w-xl items-center justify-between rounded-xl bg-orange-500 px-5 py-4 font-bold text-white"><span>Košarica ({{ count }})</span><span>{{ formatPrice(total) }}</span></button></div>
     <Teleport to="body">
-      <div v-if="table && !cartOpen" style="position: fixed; bottom: 0; left: 0; right: 0; z-index: 9999; background: white; padding: 16px; padding-bottom: max(16px, env(safe-area-inset-bottom)); border-top: 1px solid #e7e5e4; box-shadow: 0 -4px 20px #0002;">
-        <button type="button" @click="cartOpen = true" style="display: flex; justify-content: space-between; align-items: center; width: 100%; max-width: 576px; margin: auto; padding: 16px 20px; border-radius: 12px; background: #ea580c; color: white; font-weight: 700; cursor: pointer;">
-          <span>Košarica ({{ count }})</span><span>{{ formatPrice(total) }}</span>
-        </button>
-      </div>
-      <div v-if="cartOpen && table" style="position: fixed; inset: 0; z-index: 10000;" class="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-5" @click.self="!submitting && (cartOpen = false)">
+      <div v-if="cartOpen && table" class="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-5" @click.self="!submitting && (cartOpen = false)">
         <section role="dialog" aria-modal="true" aria-label="Vaša košarica" class="flex max-h-[90dvh] w-full max-w-lg flex-col rounded-t-3xl bg-white text-stone-900 shadow-xl sm:rounded-3xl">
           <header class="flex items-center justify-between border-b border-stone-200 p-5"><div><h2 class="text-xl font-bold">Vaša košarica</h2><p class="text-sm text-stone-500">Stol {{ table.table_number }}</p></div><button :disabled="submitting" @click="cartOpen = false" aria-label="Zatvori košaricu" class="rounded-xl bg-stone-100 px-4 py-2 text-xl">×</button></header>
           <div class="overflow-y-auto p-5"><p v-if="!count" class="text-stone-500">Košarica je prazna.</p><div v-for="product in cartItems" :key="product.id" class="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 py-4"><div><p class="font-semibold">{{ product.name }}</p><p class="text-sm text-stone-500">{{ formatPrice(product.price * product.quantity) }}</p></div><div class="flex items-center gap-3"><button :disabled="submitting" @click="changeQuantity(product,-1)" class="h-10 w-10 rounded-xl border">−</button><span>{{ product.quantity }}</span><button :disabled="submitting || product.quantity >= 99" @click="changeQuantity(product,1)" class="h-10 w-10 rounded-xl bg-orange-500 text-white disabled:opacity-40">+</button></div></div></div>
