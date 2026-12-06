@@ -5,7 +5,7 @@ import QRCode from 'qrcode'
 import AppHeader from '../components/AppHeader.vue'
 import RestaurantTables from '../components/RestaurantTables.vue'
 
-
+const restaurant = ref(null)
 const restaurantSlug = computed(() => restaurant.value?.slug ?? '')
 const myRestaurants = ref([])
 const selectedRestaurantSlug = ref(sessionStorage.getItem('dineria-selected-restaurant') || '')
@@ -30,7 +30,6 @@ const restaurantForm = ref({
   description: ''
 })
 
-const restaurant = ref(null)
 const loading = ref(true)
 const error = ref('')
 
@@ -48,7 +47,6 @@ const productForm = ref({
   category_id: ''
 })
 
-
 const showCategoryForm = ref(false)
 const editingCategoryId = ref(null)
 const categoryName = ref('')
@@ -57,6 +55,11 @@ const categoryError = ref('')
 
 const qrCodeDataUrl = ref('')
 const qrError = ref('')
+
+// DOSTUPNOST PROIZVODA
+
+const updatingAvailabilityId = ref(null)
+const availabilityError = ref('')
 
 const menuUrl = computed(() => {
   if (!restaurant.value?.slug) return ''
@@ -92,17 +95,17 @@ function downloadQrCode() {
   link.click()
 }
 
-// Dohvaćanje podataka restorana
-
 async function loadDashboard(preferredSlug = selectedRestaurantSlug.value) {
   loading.value = true
   error.value = ''
+  availabilityError.value = ''
   hasNoRestaurant.value = false
   qrCodeDataUrl.value = ''
   qrError.value = ''
 
   try {
     const myRestaurantsResponse = await apiFetch('/api/my/restaurants')
+
     if (!myRestaurantsResponse.ok) {
       throw new Error('Nije moguće dohvatiti tvoje restorane.')
     }
@@ -118,14 +121,16 @@ async function loadDashboard(preferredSlug = selectedRestaurantSlug.value) {
       return
     }
 
-    const selected = availableRestaurants.find(item => item.slug === preferredSlug)
-      ?? availableRestaurants[0]
+    const selected = availableRestaurants.find(
+      item => item.slug === preferredSlug
+    ) ?? availableRestaurants[0]
 
     selectedRestaurantSlug.value = selected.slug
     sessionStorage.setItem('dineria-selected-restaurant', selected.slug)
 
     const response = await fetch(
-      `${API_URL}/api/restaurants/${encodeURIComponent(selected.slug)}/menu`
+      `${API_URL}/api/restaurants/${encodeURIComponent(selected.slug)}/menu`,
+      { cache: 'no-store' }
     )
 
     if (!response.ok) {
@@ -134,6 +139,7 @@ async function loadDashboard(preferredSlug = selectedRestaurantSlug.value) {
 
     restaurant.value = await response.json()
     await generateQrCode()
+
   } catch (err) {
     restaurant.value = null
     error.value = err.message
@@ -144,10 +150,18 @@ async function loadDashboard(preferredSlug = selectedRestaurantSlug.value) {
 
 async function changeRestaurant(event) {
   const slug = event.target.value
-  if (!slug || slug === selectedRestaurantSlug.value || switchingRestaurant.value) return
+
+  if (
+    !slug ||
+    slug === selectedRestaurantSlug.value ||
+    switchingRestaurant.value ||
+    updatingAvailabilityId.value !== null
+  ) return
+
   switchingRestaurant.value = true
   showProductForm.value = false
   showCategoryForm.value = false
+
   try {
     await loadDashboard(slug)
   } finally {
@@ -156,7 +170,12 @@ async function changeRestaurant(event) {
 }
 
 function openRestaurantForm() {
-  restaurantForm.value = { name: '', slug: '', description: '' }
+  restaurantForm.value = {
+    name: '',
+    slug: '',
+    description: ''
+  }
+
   restaurantFormError.value = ''
   showRestaurantForm.value = true
   showProductForm.value = false
@@ -165,6 +184,7 @@ function openRestaurantForm() {
 
 function closeRestaurantForm() {
   if (creatingRestaurant.value) return
+
   showRestaurantForm.value = false
   restaurantFormError.value = ''
 }
@@ -196,12 +216,17 @@ async function createRestaurant() {
       throw new Error('Kreiranje restorana nije uspjelo.')
     }
 
-    // Nakon kreiranja odmah otvori novi restoran.
     const createdRestaurant = await response.json()
+
     await loadDashboard(createdRestaurant.slug)
+
     if (!error.value) {
       showRestaurantForm.value = false
-      restaurantForm.value = { name: '', slug: '', description: '' }
+      restaurantForm.value = {
+        name: '',
+        slug: '',
+        description: ''
+      }
     }
   } catch (err) {
     restaurantFormError.value = err.message
@@ -210,10 +235,9 @@ async function createRestaurant() {
   }
 }
 
-
-
 function openDeleteRestaurantDialog() {
   if (!restaurant.value || deletingRestaurant.value) return
+
   deleteRestaurantConfirmation.value = ''
   deleteRestaurantError.value = ''
   showDeleteRestaurantDialog.value = true
@@ -221,6 +245,7 @@ function openDeleteRestaurantDialog() {
 
 function closeDeleteRestaurantDialog() {
   if (deletingRestaurant.value) return
+
   showDeleteRestaurantDialog.value = false
   deleteRestaurantConfirmation.value = ''
   deleteRestaurantError.value = ''
@@ -232,6 +257,7 @@ async function deleteRestaurant() {
 
   deletingRestaurant.value = true
   deleteRestaurantError.value = ''
+
   const restaurantId = restaurant.value.id
   const deletedSlug = restaurant.value.slug
 
@@ -242,10 +268,12 @@ async function deleteRestaurant() {
 
     if (!response.ok) {
       let message = 'Brisanje restorana nije uspjelo.'
+
       try {
         const body = await response.json()
         if (typeof body.detail === 'string') message = body.detail
-      } catch { /* odgovor nema JSON tijelo */ }
+      } catch {}
+
       throw new Error(message)
     }
 
@@ -253,11 +281,14 @@ async function deleteRestaurant() {
     deleteRestaurantConfirmation.value = ''
     showProductForm.value = false
     showCategoryForm.value = false
+
     if (selectedRestaurantSlug.value === deletedSlug) {
       selectedRestaurantSlug.value = ''
       sessionStorage.removeItem('dineria-selected-restaurant')
     }
+
     await loadDashboard('')
+
   } catch (err) {
     deleteRestaurantError.value = err.message || 'Brisanje restorana nije uspjelo.'
   } finally {
@@ -265,9 +296,9 @@ async function deleteRestaurant() {
   }
 }
 
-
 function openDeleteAccountDialog() {
   if (deletingAccount.value) return
+
   deleteAccountConfirmation.value = ''
   deleteAccountError.value = ''
   showDeleteAccountDialog.value = true
@@ -275,44 +306,56 @@ function openDeleteAccountDialog() {
 
 function closeDeleteAccountDialog() {
   if (deletingAccount.value) return
+
   showDeleteAccountDialog.value = false
   deleteAccountConfirmation.value = ''
   deleteAccountError.value = ''
 }
 
 async function deleteAccount() {
-  if (deletingAccount.value || deleteAccountConfirmation.value !== 'OBRIŠI') return
+  if (
+    deletingAccount.value ||
+    deleteAccountConfirmation.value !== 'OBRIŠI'
+  ) return
+
   deletingAccount.value = true
   deleteAccountError.value = ''
 
   try {
-    const response = await apiFetch('/api/me', { method: 'DELETE' })
+    const response = await apiFetch('/api/me', {
+      method: 'DELETE'
+    })
+
     if (!response.ok) {
       let message = 'Brisanje računa nije uspjelo.'
+
       try {
         const body = await response.json()
         if (typeof body.detail === 'string') message = body.detail
-      } catch { /* odgovor možda nema JSON tijelo */ }
+      } catch {}
+
       throw new Error(message)
     }
 
-    // Supabase sesija je na serveru opozvana brisanjem Auth korisnika.
-    // Uklanjamo samo Supabase auth tokene iz preglednika, ne ostale podatke aplikacija.
     for (const storage of [window.localStorage, window.sessionStorage]) {
       for (let i = storage.length - 1; i >= 0; i--) {
         const key = storage.key(i)
-        if (key && /^sb-.*-auth-token$/.test(key)) storage.removeItem(key)
+
+        if (key && /^sb-.*-auth-token$/.test(key)) {
+          storage.removeItem(key)
+        }
       }
     }
+
     sessionStorage.removeItem('dineria-selected-restaurant')
     window.location.replace('/')
+
   } catch (err) {
     deleteAccountError.value = err.message || 'Brisanje računa nije uspjelo.'
     deletingAccount.value = false
   }
 }
 
-// Pretvaranje kategorija u jedinstveni popis proizvoda
 const products = computed(() => {
   if (!restaurant.value) return []
 
@@ -332,7 +375,24 @@ const productCount = computed(
   () => products.value.length
 )
 
-// Formatiranje cijena
+const unavailableProductCount = computed(
+  () => products.value.filter(product => product.is_available === false).length
+)
+
+const availableProductCount = computed(
+  () => productCount.value - unavailableProductCount.value
+)
+
+const dashboardBusy = computed(() =>
+  switchingRestaurant.value ||
+  saving.value ||
+  categorySaving.value ||
+  creatingRestaurant.value ||
+  deletingRestaurant.value ||
+  deletingAccount.value ||
+  updatingAvailabilityId.value !== null
+)
+
 function formatPrice(price) {
   return new Intl.NumberFormat('hr-HR', {
     style: 'currency',
@@ -340,7 +400,67 @@ function formatPrice(price) {
   }).format(Number(price))
 }
 
-// Otvaranje obrasca za dodavanje ili uređivanje
+// PROMJENA DOSTUPNOSTI
+
+async function toggleProductAvailability(product) {
+  if (dashboardBusy.value) return
+
+  updatingAvailabilityId.value = product.id
+  availabilityError.value = ''
+
+  const restaurantId = restaurant.value?.id
+  const newAvailability = product.is_available === false
+
+  try {
+    const response = await apiFetch(
+      `/api/products/${product.id}/availability`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          is_available: newAvailability
+        })
+      }
+    )
+
+    if (!response.ok) {
+      let message = 'Promjena dostupnosti proizvoda nije uspjela.'
+
+      try {
+        const body = await response.json()
+
+        if (typeof body.detail === 'string') {
+          message = body.detail
+        }
+      } catch {}
+
+      throw new Error(message)
+    }
+
+    const updatedProduct = await response.json()
+
+    if (restaurant.value?.id !== restaurantId) return
+
+    for (const category of restaurant.value.categories) {
+      const existingProduct = category.products.find(
+        item => item.id === product.id
+      )
+
+      if (existingProduct) {
+        existingProduct.is_available = updatedProduct.is_available
+        break
+      }
+    }
+
+  } catch (err) {
+    availabilityError.value = err.message
+  } finally {
+    updatingAvailabilityId.value = null
+  }
+}
+
 function openProductForm(product = null) {
   selectedImage.value = null
   editingProductId.value = product?.id ?? null
@@ -360,7 +480,6 @@ function openProductForm(product = null) {
   showProductForm.value = true
 }
 
-// Zatvaranje obrasca
 function closeProductForm() {
   if (saving.value) return
 
@@ -371,7 +490,6 @@ function closeProductForm() {
   currentImageUrl.value = null
 }
 
-// Odabir i provjera fotografije
 function handleImageChange(event) {
   const file = event.target.files?.[0]
 
@@ -401,7 +519,6 @@ function handleImageChange(event) {
   selectedImage.value = file
 }
 
-// Slanje fotografije FastAPI backendu
 async function uploadProductImage(productId) {
   if (!selectedImage.value) return
 
@@ -423,7 +540,6 @@ async function uploadProductImage(productId) {
   return await response.json()
 }
 
-// Dodavanje i uređivanje proizvoda
 async function saveProduct() {
   if (saving.value) return
 
@@ -435,7 +551,7 @@ async function saveProduct() {
 
     const url = isEditing
       ? `/api/products/${editingProductId.value}`
-      : `/api/products`
+      : '/api/products'
 
     const response = await apiFetch(url, {
       method: isEditing ? 'PATCH' : 'POST',
@@ -456,11 +572,11 @@ async function saveProduct() {
 
     const savedProduct = await response.json()
 
-    // Ako je odabrana fotografija, šaljemo je zasebno
     if (selectedImage.value) {
       try {
         await uploadProductImage(savedProduct.id)
       } catch {
+        editingProductId.value = savedProduct.id
         await loadDashboard()
 
         throw new Error(
@@ -470,13 +586,13 @@ async function saveProduct() {
       }
     }
 
-    // Zatvaranje nakon uspješnog spremanja
     showProductForm.value = false
     selectedImage.value = null
     editingProductId.value = null
     currentImageUrl.value = null
 
     await loadDashboard()
+
   } catch (err) {
     formError.value = err.message
   } finally {
@@ -484,20 +600,21 @@ async function saveProduct() {
   }
 }
 
-// Brisanje proizvoda
 async function deleteProduct(product) {
+  if (dashboardBusy.value) return
+
   const confirmed = window.confirm(
     `Jesi li siguran da želiš obrisati proizvod "${product.name}"?`
   )
 
   if (!confirmed) return
 
+  saving.value = true
+
   try {
     const response = await apiFetch(
       `/api/products/${product.id}`,
-      {
-        method: 'DELETE'
-      }
+      { method: 'DELETE' }
     )
 
     if (!response.ok) {
@@ -505,11 +622,13 @@ async function deleteProduct(product) {
     }
 
     await loadDashboard()
+
   } catch (err) {
     window.alert(err.message)
+  } finally {
+    saving.value = false
   }
 }
-
 
 function openCategoryForm(category = null) {
   editingCategoryId.value = category?.id ?? null
@@ -543,7 +662,7 @@ async function saveCategory() {
 
     const url = isEditing
       ? `/api/categories/${editingCategoryId.value}`
-      : `/api/categories`
+      : '/api/categories'
 
     const body = isEditing
       ? { name }
@@ -566,6 +685,7 @@ async function saveCategory() {
 
     showCategoryForm.value = false
     await loadDashboard()
+
   } catch (err) {
     categoryError.value = err.message
   } finally {
@@ -574,10 +694,10 @@ async function saveCategory() {
 }
 
 async function deleteCategory(category) {
+  if (dashboardBusy.value) return
+
   if (category.products.length > 0) {
-    window.alert(
-      'Ne možeš obrisati kategoriju koja sadrži proizvode.'
-    )
+    window.alert('Ne možeš obrisati kategoriju koja sadrži proizvode.')
     return
   }
 
@@ -586,6 +706,8 @@ async function deleteCategory(category) {
   )
 
   if (!confirmed) return
+
+  categorySaving.value = true
 
   try {
     const response = await apiFetch(
@@ -598,11 +720,13 @@ async function deleteCategory(category) {
     }
 
     await loadDashboard()
+
   } catch (err) {
     window.alert(err.message)
+  } finally {
+    categorySaving.value = false
   }
 }
-
 
 onMounted(loadDashboard)
 </script>
@@ -611,8 +735,8 @@ onMounted(loadDashboard)
   <div class="min-h-screen bg-stone-50 text-stone-900">
     <AppHeader mode="admin" :menu-slug="restaurantSlug" />
 
-    <!-- DASHBOARD -->
     <main class="mx-auto max-w-6xl px-5 py-10">
+
       <p v-if="loading" class="text-stone-500">
         Učitavanje dashboarda...
       </p>
@@ -621,111 +745,115 @@ onMounted(loadDashboard)
         {{ error }}
       </p>
 
-      
-<div
-  v-else-if="hasNoRestaurant || showRestaurantForm"
-  class="mx-auto max-w-xl rounded-3xl border border-stone-200 bg-white p-8 shadow-sm"
->
-  <div class="mb-8 text-center">
-    <h2 class="text-3xl font-bold">
-      {{ hasNoRestaurant ? 'Dobrodošao u Dineriju!' : 'Novi restoran' }}
-    </h2>
+      <!-- KREIRANJE RESTORANA -->
 
-    <p class="mt-3 text-stone-500">
-      {{ hasNoRestaurant ? 'Kreiraj svoj restoran i počni uređivati digitalni jelovnik.' : 'Dodaj još jedan restoran na svoj račun.' }}
-    </p>
-  </div>
+      <div
+        v-else-if="hasNoRestaurant || showRestaurantForm"
+        class="mx-auto max-w-xl rounded-3xl border border-stone-200 bg-white p-8 shadow-sm"
+      >
+        <div class="mb-8 text-center">
+          <h2 class="text-3xl font-bold">
+            {{ hasNoRestaurant ? 'Dobrodošao u Dineriju!' : 'Novi restoran' }}
+          </h2>
 
-  <form @submit.prevent="createRestaurant" class="space-y-5">
-    <div>
-      <label class="mb-2 block text-sm font-medium">
-        Naziv restorana
-      </label>
+          <p class="mt-3 text-stone-500">
+            {{ hasNoRestaurant
+              ? 'Kreiraj svoj restoran i počni uređivati digitalni jelovnik.'
+              : 'Dodaj još jedan restoran na svoj račun.' }}
+          </p>
+        </div>
 
-      <input
-        v-model="restaurantForm.name"
-        type="text"
-        required
-        maxlength="150"
-        placeholder="npr. Pizzeria Roma"
-        class="w-full rounded-xl border border-stone-200 px-4 py-3 outline-none focus:border-orange-500"
-      />
-    </div>
+        <form @submit.prevent="createRestaurant" class="space-y-5">
 
-    <div>
-      <label class="mb-2 block text-sm font-medium">
-        URL oznaka restorana
-      </label>
+          <div>
+            <label class="mb-2 block text-sm font-medium">
+              Naziv restorana
+            </label>
 
-      <input
-        v-model="restaurantForm.slug"
-        type="text"
-        required
-        pattern="[a-z0-9]+(-[a-z0-9]+)*"
-        maxlength="150"
-        placeholder="npr. pizzeria-roma"
-        class="w-full rounded-xl border border-stone-200 px-4 py-3 outline-none focus:border-orange-500"
-      />
+            <input
+              v-model="restaurantForm.name"
+              type="text"
+              required
+              maxlength="150"
+              placeholder="npr. Pizzeria Roma"
+              class="w-full rounded-xl border border-stone-200 px-4 py-3 outline-none focus:border-orange-500"
+            />
+          </div>
 
-      <p class="mt-2 text-xs text-stone-400">
-        Koristi mala slova, brojeve i crtice, bez razmaka.
-        Primjer: pizzeria-roma
-      </p>
-    </div>
+          <div>
+            <label class="mb-2 block text-sm font-medium">
+              URL oznaka restorana
+            </label>
 
-    <div>
-      <label class="mb-2 block text-sm font-medium">
-        Opis restorana (neobavezno)
-      </label>
+            <input
+              v-model="restaurantForm.slug"
+              type="text"
+              required
+              pattern="[a-z0-9]+(-[a-z0-9]+)*"
+              maxlength="150"
+              placeholder="npr. pizzeria-roma"
+              class="w-full rounded-xl border border-stone-200 px-4 py-3 outline-none focus:border-orange-500"
+            />
 
-      <textarea
-        v-model="restaurantForm.description"
-        rows="3"
-        maxlength="1000"
-        placeholder="Kratki opis restorana..."
-        class="w-full resize-none rounded-xl border border-stone-200 px-4 py-3 outline-none focus:border-orange-500"
-      ></textarea>
-    </div>
+            <p class="mt-2 text-xs text-stone-400">
+              Koristi mala slova, brojeve i crtice, bez razmaka.
+              Primjer: pizzeria-roma
+            </p>
+          </div>
 
-    <p
-      v-if="restaurantFormError"
-      role="alert"
-      class="text-sm text-red-600"
-    >
-      {{ restaurantFormError }}
-    </p>
+          <div>
+            <label class="mb-2 block text-sm font-medium">
+              Opis restorana (neobavezno)
+            </label>
 
-    <button
-      type="submit"
-      :disabled="creatingRestaurant"
-      class="w-full rounded-xl bg-orange-500 px-4 py-3 font-semibold text-white transition hover:bg-orange-600 disabled:opacity-50"
-    >
-      {{ creatingRestaurant ? 'Kreiranje...' : 'Kreiraj restoran' }}
-    </button>
-    <button
-      v-if="!hasNoRestaurant"
-      type="button"
-      @click="closeRestaurantForm"
-      :disabled="creatingRestaurant"
-      class="mt-3 w-full rounded-xl border border-stone-200 px-4 py-3 font-semibold text-stone-700 hover:bg-stone-50 disabled:opacity-50"
-    >
-      Odustani i vrati se na dashboard
-    </button>
-  </form>
-</div>
+            <textarea
+              v-model="restaurantForm.description"
+              rows="3"
+              maxlength="1000"
+              placeholder="Kratki opis restorana..."
+              class="w-full resize-none rounded-xl border border-stone-200 px-4 py-3 outline-none focus:border-orange-500"
+            ></textarea>
+          </div>
 
+          <p v-if="restaurantFormError" role="alert" class="text-sm text-red-600">
+            {{ restaurantFormError }}
+          </p>
+
+          <button
+            type="submit"
+            :disabled="creatingRestaurant"
+            class="w-full rounded-xl bg-orange-500 px-4 py-3 font-semibold text-white hover:bg-orange-600 disabled:opacity-50"
+          >
+            {{ creatingRestaurant ? 'Kreiranje...' : 'Kreiraj restoran' }}
+          </button>
+
+          <button
+            v-if="!hasNoRestaurant"
+            type="button"
+            @click="closeRestaurantForm"
+            :disabled="creatingRestaurant"
+            class="w-full rounded-xl border border-stone-200 px-4 py-3 font-semibold text-stone-700 hover:bg-stone-50 disabled:opacity-50"
+          >
+            Odustani i vrati se na dashboard
+          </button>
+
+        </form>
+      </div>
 
       <template v-else-if="restaurant">
-        <!-- Odabir restorana kojem prijavljeni korisnik ima pristup -->
+
+        <!-- ODABIR RESTORANA -->
+
         <section class="mb-8 rounded-2xl border border-stone-200 bg-white p-6">
           <label for="restaurant-selector" class="mb-2 block text-sm font-semibold text-stone-700">
             Odabrani restoran
           </label>
+
           <select
             id="restaurant-selector"
             :value="selectedRestaurantSlug"
             @change="changeRestaurant"
-            :disabled="switchingRestaurant || saving || categorySaving"
+            :disabled="dashboardBusy"
             class="w-full rounded-xl border border-stone-200 bg-white px-4 py-3 outline-none focus:border-orange-500 disabled:opacity-50"
           >
             <option
@@ -736,31 +864,36 @@ onMounted(loadDashboard)
               {{ item.name }}
             </option>
           </select>
+
           <p class="mt-2 text-xs text-stone-500">
             Prikazani su samo restorani kojima tvoj račun ima pristup.
           </p>
         </section>
-        <div class="mb-8 flex justify-end">
+
+        <div class="mb-8 flex flex-wrap justify-end gap-3">
+
           <button
             type="button"
             @click="openRestaurantForm"
-            :disabled="switchingRestaurant || saving || categorySaving"
-            class="rounded-xl bg-orange-500 px-5 py-3 text-sm font-semibold text-white transition hover:bg-orange-600 disabled:opacity-50"
+            :disabled="dashboardBusy"
+            class="rounded-xl bg-orange-500 px-5 py-3 text-sm font-semibold text-white hover:bg-orange-600 disabled:opacity-50"
           >
             + Novi restoran
           </button>
-        </div>
-        <div class="mb-6 flex justify-end">
+
           <button
             type="button"
             @click="openDeleteRestaurantDialog"
-            :disabled="switchingRestaurant || saving || categorySaving || deletingRestaurant"
-            class="rounded-xl border border-red-200 px-5 py-3 text-sm font-semibold text-red-600 transition hover:bg-red-50 disabled:opacity-50"
+            :disabled="dashboardBusy"
+            class="rounded-xl border border-red-200 px-5 py-3 text-sm font-semibold text-red-600 hover:bg-red-50 disabled:opacity-50"
           >
             Obriši restoran
           </button>
+
         </div>
-        <!-- Naslov -->
+
+        <!-- NASLOV -->
+
         <div class="mb-8">
           <p class="mb-2 text-sm font-semibold text-orange-600">
             ADMIN DASHBOARD
@@ -775,185 +908,214 @@ onMounted(loadDashboard)
           </p>
         </div>
 
-        <!-- Statistika -->
-        <div class="mb-10 grid gap-4 sm:grid-cols-3">
-          <div
-            class="rounded-2xl border border-stone-200 bg-white p-6"
-          >
+        <!-- STATISTIKA -->
+
+        <div class="mb-10 grid grid-cols-2 gap-4 lg:grid-cols-4">
+
+          <div class="rounded-2xl border border-stone-200 bg-white p-5">
             <p class="text-sm text-stone-500">Kategorije</p>
             <p class="mt-2 text-3xl font-bold">
               {{ categoryCount }}
             </p>
           </div>
 
-          <div
-            class="rounded-2xl border border-stone-200 bg-white p-6"
-          >
-            <p class="text-sm text-stone-500">Proizvodi</p>
+          <div class="rounded-2xl border border-stone-200 bg-white p-5">
+            <p class="text-sm text-stone-500">Svi proizvodi</p>
             <p class="mt-2 text-3xl font-bold">
               {{ productCount }}
             </p>
           </div>
 
-          <div
-            class="rounded-2xl border border-stone-200 bg-white p-6"
-          >
-            <p class="text-sm text-stone-500">Restoran</p>
-            <p class="mt-2 text-lg font-bold">
-              Aktivan
+          <div class="rounded-2xl border border-green-200 bg-white p-5">
+            <p class="text-sm text-stone-500">Dostupni</p>
+            <p class="mt-2 text-3xl font-bold text-green-600">
+              {{ availableProductCount }}
             </p>
           </div>
+
+          <div class="rounded-2xl border border-red-200 bg-white p-5">
+            <p class="text-sm text-stone-500">Nedostupni</p>
+            <p class="mt-2 text-3xl font-bold text-red-600">
+              {{ unavailableProductCount }}
+            </p>
+          </div>
+
         </div>
 
-        
-<!-- QR KOD RESTORANA -->
-<section
-  class="mb-8 rounded-2xl border border-stone-200 bg-white p-6"
->
-  <div class="flex flex-col items-center gap-6 sm:flex-row">
-    <div
-      class="flex h-44 w-44 shrink-0 items-center justify-center rounded-2xl border border-stone-200 bg-white p-3"
-    >
-      <img
-        v-if="qrCodeDataUrl"
-        :src="qrCodeDataUrl"
-        alt="QR kod jelovnika restorana"
-        class="h-full w-full object-contain"
-      />
-      <span v-else class="text-center text-sm text-stone-400">
-        Generiranje QR koda...
-      </span>
-    </div>
+        <!-- QR KOD RESTORANA -->
 
-    <div class="min-w-0 flex-1">
-      <h3 class="text-xl font-bold">QR kod restorana</h3>
+        <section class="mb-8 rounded-2xl border border-stone-200 bg-white p-6">
+          <div class="flex flex-col items-center gap-6 sm:flex-row">
 
-      <p class="mt-2 text-sm text-stone-500">
-        Preuzmi QR kod, ispiši ga i postavi na stolove.
-        Gosti skeniranjem odmah otvaraju tvoj digitalni jelovnik.
-      </p>
+            <div class="flex h-44 w-44 shrink-0 items-center justify-center rounded-2xl border border-stone-200 bg-white p-3">
 
-      <p class="mt-3 break-all text-xs text-stone-400">
-        {{ menuUrl }}
-      </p>
+              <img
+                v-if="qrCodeDataUrl"
+                :src="qrCodeDataUrl"
+                alt="QR kod jelovnika restorana"
+                class="h-full w-full object-contain"
+              />
 
-      <p v-if="qrError" class="mt-2 text-sm text-red-600">
-        {{ qrError }}
-      </p>
+              <span v-else class="text-center text-sm text-stone-400">
+                Generiranje QR koda...
+              </span>
 
-      <button
-        type="button"
-        :disabled="!qrCodeDataUrl"
-        @click="downloadQrCode"
-        class="mt-5 rounded-xl bg-orange-500 px-5 py-3 text-sm font-semibold text-white transition hover:bg-orange-600 disabled:opacity-50"
-      >
-        Preuzmi QR kod (PNG)
-      </button>
-    </div>
-  </div>
-</section>
+            </div>
 
-<!-- STOLOVI I NJIHOVI QR KODOVI -->
-<RestaurantTables
-  :key="restaurant.id"
-  :restaurant-id="restaurant.id"
-  :restaurant-slug="restaurant.slug"
-/>
+            <div class="min-w-0 flex-1">
+              <h3 class="text-xl font-bold">QR kod restorana</h3>
 
-<!-- KATEGORIJE -->
-<section
-  class="mb-8 overflow-hidden rounded-2xl border border-stone-200 bg-white"
->
-  <div
-    class="flex flex-wrap items-center justify-between gap-4 border-b border-stone-200 p-6"
-  >
-    <h3 class="text-xl font-bold">Kategorije</h3>
+              <p class="mt-2 text-sm text-stone-500">
+                Ovaj QR kod otvara digitalni jelovnik bez naručivanja.
+                Za naručivanje koristi zasebne QR kodove stolova.
+              </p>
 
-    <button
-      type="button"
-      @click="openCategoryForm()"
-      class="rounded-xl bg-orange-500 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-600"
-    >
-      + Dodaj kategoriju
-    </button>
-  </div>
+              <p class="mt-3 break-all text-xs text-stone-400">
+                {{ menuUrl }}
+              </p>
 
-  <div class="divide-y divide-stone-100">
-    <div
-      v-for="category in restaurant.categories"
-      :key="category.id"
-      class="flex flex-wrap items-center justify-between gap-4 p-5"
-    >
-      <div>
-        <h4 class="font-semibold">
-          {{ category.name }}
-        </h4>
+              <p v-if="qrError" class="mt-2 text-sm text-red-600">
+                {{ qrError }}
+              </p>
 
-        <p class="mt-1 text-sm text-stone-500">
-          {{ category.products.length }} proizvoda
-        </p>
-      </div>
+              <button
+                type="button"
+                :disabled="!qrCodeDataUrl"
+                @click="downloadQrCode"
+                class="mt-5 rounded-xl bg-orange-500 px-5 py-3 text-sm font-semibold text-white hover:bg-orange-600 disabled:opacity-50"
+              >
+                Preuzmi QR kod (PNG)
+              </button>
 
-      <div class="flex items-center gap-5">
-        <button
-          type="button"
-          @click="openCategoryForm(category)"
-          class="text-sm font-medium text-orange-600 hover:text-orange-700"
-        >
-          Uredi
-        </button>
+            </div>
+          </div>
+        </section>
 
-        <button
-          type="button"
-          @click="deleteCategory(category)"
-          class="text-sm font-medium text-red-500 hover:text-red-700"
-        >
-          Obriši
-        </button>
-      </div>
-    </div>
+        <!-- STOLOVI -->
 
-    <p
-      v-if="restaurant.categories.length === 0"
-      class="p-6 text-sm text-stone-500"
-    >
-      Još nema kategorija.
-    </p>
-  </div>
-</section>
+        <RestaurantTables
+          :key="restaurant.id"
+          :restaurant-id="restaurant.id"
+          :restaurant-slug="restaurant.slug"
+        />
 
-        <!-- Popis proizvoda -->
-        <section
-          class="overflow-hidden rounded-2xl border border-stone-200 bg-white"
-        >
-          <div
-            class="flex flex-wrap items-center justify-between gap-4 border-b border-stone-200 p-6"
-          >
-            <h3 class="text-xl font-bold">Proizvodi</h3>
+        <!-- KATEGORIJE -->
+
+        <section class="mb-8 overflow-hidden rounded-2xl border border-stone-200 bg-white">
+
+          <div class="flex flex-wrap items-center justify-between gap-4 border-b border-stone-200 p-6">
+
+            <h3 class="text-xl font-bold">Kategorije</h3>
+
+            <button
+              type="button"
+              @click="openCategoryForm()"
+              :disabled="dashboardBusy"
+              class="rounded-xl bg-orange-500 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-600 disabled:opacity-50"
+            >
+              + Dodaj kategoriju
+            </button>
+
+          </div>
+
+          <div class="divide-y divide-stone-100">
+
+            <div
+              v-for="category in restaurant.categories"
+              :key="category.id"
+              class="flex flex-wrap items-center justify-between gap-4 p-5"
+            >
+              <div>
+                <h4 class="font-semibold">{{ category.name }}</h4>
+
+                <p class="mt-1 text-sm text-stone-500">
+                  {{ category.products.length }} proizvoda
+                </p>
+              </div>
+
+              <div class="flex items-center gap-5">
+
+                <button
+                  type="button"
+                  @click="openCategoryForm(category)"
+                  :disabled="dashboardBusy"
+                  class="text-sm font-medium text-orange-600 hover:text-orange-700 disabled:opacity-50"
+                >
+                  Uredi
+                </button>
+
+                <button
+                  type="button"
+                  @click="deleteCategory(category)"
+                  :disabled="dashboardBusy"
+                  class="text-sm font-medium text-red-500 hover:text-red-700 disabled:opacity-50"
+                >
+                  Obriši
+                </button>
+
+              </div>
+            </div>
+
+            <p
+              v-if="restaurant.categories.length === 0"
+              class="p-6 text-sm text-stone-500"
+            >
+              Još nema kategorija.
+            </p>
+
+          </div>
+        </section>
+
+        <!-- PROIZVODI -->
+
+        <section class="overflow-hidden rounded-2xl border border-stone-200 bg-white">
+
+          <div class="flex flex-wrap items-center justify-between gap-4 border-b border-stone-200 p-6">
+
+            <div>
+              <h3 class="text-xl font-bold">Proizvodi</h3>
+
+              <p class="mt-1 text-sm text-stone-500">
+                Upravljaj proizvodima i njihovom dostupnošću.
+              </p>
+            </div>
 
             <button
               type="button"
               @click="openProductForm()"
-              :disabled="categoryCount === 0"
-              class="rounded-xl bg-orange-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-50"
+              :disabled="categoryCount === 0 || dashboardBusy"
+              class="rounded-xl bg-orange-500 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-600 disabled:opacity-50"
             >
               + Dodaj proizvod
             </button>
+
+          </div>
+
+          <div
+            v-if="availabilityError"
+            role="alert"
+            class="m-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+          >
+            {{ availabilityError }}
           </div>
 
           <div class="divide-y divide-stone-100">
+
             <div
               v-for="product in products"
               :key="product.id"
-              class="flex flex-wrap items-center justify-between gap-4 p-5"
+              class="flex flex-wrap items-center justify-between gap-4 p-5 transition"
+              :class="product.is_available === false ? 'bg-stone-50' : 'bg-white'"
             >
-              <!-- Fotografija i naziv -->
+
               <div class="flex min-w-0 items-center gap-4">
+
                 <img
                   v-if="product.image_url"
                   :src="product.image_url"
                   :alt="product.name"
                   class="h-16 w-16 shrink-0 rounded-xl object-cover"
+                  :class="{ 'grayscale opacity-60': product.is_available === false }"
                 />
 
                 <div
@@ -964,6 +1126,7 @@ onMounted(loadDashboard)
                 </div>
 
                 <div class="min-w-0">
+
                   <h4 class="font-semibold">
                     {{ product.name }}
                   </h4>
@@ -971,19 +1134,57 @@ onMounted(loadDashboard)
                   <p class="mt-1 text-sm text-stone-500">
                     {{ product.categoryName }}
                   </p>
+
+                  <span
+                    class="mt-2 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold"
+                    :class="product.is_available === false
+                      ? 'bg-red-100 text-red-700'
+                      : 'bg-green-100 text-green-700'"
+                  >
+                    <span
+                      class="h-1.5 w-1.5 rounded-full"
+                      :class="product.is_available === false
+                        ? 'bg-red-500'
+                        : 'bg-green-500'"
+                    ></span>
+
+                    {{ product.is_available === false ? 'Nedostupno' : 'Dostupno' }}
+                  </span>
+
                 </div>
               </div>
 
-              <!-- Cijena i akcije -->
-              <div class="flex items-center gap-5">
+              <div class="flex flex-wrap items-center gap-4">
+
                 <span class="font-semibold text-orange-600">
                   {{ formatPrice(product.price) }}
                 </span>
 
+                <!-- GUMB DOSTUPNOSTI -->
+
+                <button
+                  type="button"
+                  @click="toggleProductAvailability(product)"
+                  :disabled="dashboardBusy"
+                  class="rounded-lg border px-3 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50"
+                  :class="product.is_available === false
+                    ? 'border-green-200 bg-green-50 text-green-700 hover:bg-green-100'
+                    : 'border-stone-200 bg-white text-stone-600 hover:bg-stone-100'"
+                >
+                  {{
+                    updatingAvailabilityId === product.id
+                      ? 'Spremanje...'
+                      : product.is_available === false
+                        ? 'Omogući'
+                        : 'Onemogući'
+                  }}
+                </button>
+
                 <button
                   type="button"
                   @click="openProductForm(product)"
-                  class="text-sm font-medium text-orange-600 hover:text-orange-700"
+                  :disabled="dashboardBusy"
+                  class="text-sm font-medium text-orange-600 hover:text-orange-700 disabled:opacity-50"
                 >
                   Uredi
                 </button>
@@ -991,10 +1192,12 @@ onMounted(loadDashboard)
                 <button
                   type="button"
                   @click="deleteProduct(product)"
-                  class="text-sm font-medium text-red-500 hover:text-red-700"
+                  :disabled="dashboardBusy"
+                  class="text-sm font-medium text-red-500 hover:text-red-700 disabled:opacity-50"
                 >
                   Obriši
                 </button>
+
               </div>
             </div>
 
@@ -1004,62 +1207,110 @@ onMounted(loadDashboard)
             >
               Trenutačno nema proizvoda.
             </p>
+
           </div>
         </section>
+
       </template>
 
-      <!-- POSTAVKE RAČUNA: dostupne i kada korisnik nema restorana -->
-      <section v-if="!loading && !error" class="mt-10 rounded-2xl border border-red-200 bg-white p-6">
-        <h3 class="text-xl font-bold text-stone-900">Postavke računa</h3>
+      <!-- POSTAVKE RAČUNA -->
+
+      <section
+        v-if="!loading && !error"
+        class="mt-10 rounded-2xl border border-red-200 bg-white p-6"
+      >
+        <h3 class="text-xl font-bold text-stone-900">
+          Postavke računa
+        </h3>
+
         <p class="mt-2 text-sm leading-6 text-stone-600">
-          Brisanjem računa trajno se brišu svi tvoji restorani, kategorije, proizvodi i fotografije.
+          Brisanjem računa trajno se brišu restorani kojima jedini upravljaš,
+          njihove kategorije, proizvodi i fotografije.
           Ovu radnju nije moguće poništiti.
         </p>
+
         <button
           type="button"
           @click="openDeleteAccountDialog"
-          :disabled="deletingAccount || deletingRestaurant || saving || categorySaving || creatingRestaurant"
-          class="mt-5 rounded-xl border border-red-300 px-5 py-3 text-sm font-semibold text-red-700 transition hover:bg-red-50 disabled:opacity-50"
+          :disabled="dashboardBusy"
+          class="mt-5 rounded-xl border border-red-300 px-5 py-3 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
         >
           Obriši moj račun
         </button>
+
       </section>
+
     </main>
 
-    <!-- POTVRDA TRAJNOG BRISANJA RAČUNA -->
-    <div v-if="showDeleteAccountDialog" class="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4">
-      <div role="dialog" aria-modal="true" aria-labelledby="delete-account-title"
-        class="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl bg-white p-6 shadow-xl sm:p-8">
-        <h3 id="delete-account-title" class="text-2xl font-bold text-red-700">Trajno brisanje računa</h3>
+    <!-- BRISANJE RAČUNA -->
+
+    <div
+      v-if="showDeleteAccountDialog"
+      class="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4"
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="delete-account-title"
+        class="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl bg-white p-6 shadow-xl sm:p-8"
+      >
+        <h3 id="delete-account-title" class="text-2xl font-bold text-red-700">
+          Trajno brisanje računa
+        </h3>
+
         <p class="mt-4 text-sm leading-6 text-stone-600">
           Obrisat će se tvoj korisnički račun te svi restorani kojima jedini upravljaš,
-          zajedno s kategorijama, proizvodima i fotografijama. Ovu radnju nije moguće poništiti.
+          zajedno s kategorijama, proizvodima i fotografijama.
+          Ovu radnju nije moguće poništiti.
         </p>
+
         <p class="mt-3 text-sm leading-6 text-stone-600">
           Ako neki restoran ima još administratora, brisanje računa bit će odbijeno.
         </p>
-        <label for="delete-account-confirm" class="mt-5 block text-sm font-medium text-stone-900">
+
+        <label for="delete-account-confirm" class="mt-5 block text-sm font-medium">
           Za potvrdu upiši <strong>OBRIŠI</strong>:
         </label>
-        <input id="delete-account-confirm" v-model="deleteAccountConfirmation" type="text"
-          autocomplete="off" :disabled="deletingAccount"
-          class="mt-2 w-full rounded-xl border border-stone-200 px-4 py-3 outline-none focus:border-red-500 disabled:opacity-50" />
-        <p v-if="deleteAccountError" role="alert" class="mt-3 text-sm text-red-700">{{ deleteAccountError }}</p>
+
+        <input
+          id="delete-account-confirm"
+          v-model="deleteAccountConfirmation"
+          type="text"
+          autocomplete="off"
+          :disabled="deletingAccount"
+          class="mt-2 w-full rounded-xl border border-stone-200 px-4 py-3 outline-none focus:border-red-500 disabled:opacity-50"
+        />
+
+        <p v-if="deleteAccountError" role="alert" class="mt-3 text-sm text-red-700">
+          {{ deleteAccountError }}
+        </p>
+
         <div class="mt-6 flex flex-col gap-3 sm:flex-row">
-          <button type="button" @click="closeDeleteAccountDialog" :disabled="deletingAccount"
-            class="flex-1 rounded-xl border border-stone-200 px-4 py-3 font-semibold hover:bg-stone-50 disabled:opacity-50">
+
+          <button
+            type="button"
+            @click="closeDeleteAccountDialog"
+            :disabled="deletingAccount"
+            class="flex-1 rounded-xl border border-stone-200 px-4 py-3 font-semibold hover:bg-stone-50 disabled:opacity-50"
+          >
             Odustani
           </button>
-          <button type="button" @click="deleteAccount"
+
+          <button
+            type="button"
+            @click="deleteAccount"
             :disabled="deletingAccount || deleteAccountConfirmation !== 'OBRIŠI'"
-            class="flex-1 rounded-xl bg-red-700 px-4 py-3 font-semibold text-white hover:bg-red-800 disabled:opacity-50">
+            class="flex-1 rounded-xl bg-red-700 px-4 py-3 font-semibold text-white hover:bg-red-800 disabled:opacity-50"
+          >
             {{ deletingAccount ? 'Brisanje...' : 'Trajno obriši račun' }}
           </button>
+
         </div>
       </div>
     </div>
 
-    <!-- POTVRDA BRISANJA RESTORANA -->
+    <!-- BRISANJE RESTORANA -->
+
     <div
       v-if="showDeleteRestaurantDialog"
       class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
@@ -1073,26 +1324,33 @@ onMounted(loadDashboard)
         <h3 id="delete-restaurant-title" class="text-2xl font-bold text-red-600">
           Trajno brisanje restorana
         </h3>
+
         <p class="mt-4 text-sm leading-6 text-stone-600">
-          Brisanjem restorana <strong>{{ restaurant?.name }}</strong> trajno će se ukloniti
-          njegove kategorije, proizvodi i pripadajuće fotografije. Ovu radnju nije moguće poništiti.
+          Brisanjem restorana <strong>{{ restaurant?.name }}</strong>
+          trajno će se ukloniti njegove kategorije, proizvodi i pripadajuće fotografije.
+          Ovu radnju nije moguće poništiti.
         </p>
+
         <label for="delete-restaurant-confirm" class="mt-5 block text-sm font-medium">
           Za potvrdu upiši točan naziv restorana:
-          <span class="font-bold">{{ restaurant?.name }}</span>
+          <strong>{{ restaurant?.name }}</strong>
         </label>
+
         <input
           id="delete-restaurant-confirm"
           v-model="deleteRestaurantConfirmation"
           type="text"
           autocomplete="off"
-          class="mt-2 w-full rounded-xl border border-stone-200 px-4 py-3 outline-none focus:border-red-500"
           :disabled="deletingRestaurant"
+          class="mt-2 w-full rounded-xl border border-stone-200 px-4 py-3 outline-none focus:border-red-500"
         />
+
         <p v-if="deleteRestaurantError" role="alert" class="mt-3 text-sm text-red-600">
           {{ deleteRestaurantError }}
         </p>
+
         <div class="mt-6 flex flex-col gap-3 sm:flex-row">
+
           <button
             type="button"
             @click="closeDeleteRestaurantDialog"
@@ -1101,6 +1359,7 @@ onMounted(loadDashboard)
           >
             Odustani
           </button>
+
           <button
             type="button"
             @click="deleteRestaurant"
@@ -1109,11 +1368,13 @@ onMounted(loadDashboard)
           >
             {{ deletingRestaurant ? 'Brisanje...' : 'Trajno obriši' }}
           </button>
+
         </div>
       </div>
     </div>
 
-    <!-- MODAL ZA DODAVANJE I UREĐIVANJE -->
+    <!-- MODAL PROIZVODA -->
+
     <div
       v-if="showProductForm"
       class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
@@ -1125,38 +1386,27 @@ onMounted(loadDashboard)
         class="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-6 shadow-xl sm:p-8"
       >
         <div class="mb-6 flex items-center justify-between">
-          <h3
-            id="product-modal-title"
-            class="text-2xl font-bold"
-          >
-            {{
-              editingProductId !== null
-                ? 'Uredi proizvod'
-                : 'Novi proizvod'
-            }}
+
+          <h3 id="product-modal-title" class="text-2xl font-bold">
+            {{ editingProductId !== null ? 'Uredi proizvod' : 'Novi proizvod' }}
           </h3>
 
           <button
             type="button"
             @click="closeProductForm"
             :disabled="saving"
-            class="text-2xl text-stone-400 hover:text-stone-700 disabled:opacity-50"
             aria-label="Zatvori obrazac"
+            class="text-2xl text-stone-400 hover:text-stone-700 disabled:opacity-50"
           >
             &times;
           </button>
+
         </div>
 
-        <form
-          @submit.prevent="saveProduct"
-          class="space-y-5"
-        >
-          <!-- Naziv -->
+        <form @submit.prevent="saveProduct" class="space-y-5">
+
           <div>
-            <label
-              for="product-name"
-              class="mb-2 block text-sm font-medium"
-            >
+            <label for="product-name" class="mb-2 block text-sm font-medium">
               Naziv proizvoda
             </label>
 
@@ -1171,12 +1421,8 @@ onMounted(loadDashboard)
             />
           </div>
 
-          <!-- Kategorija -->
           <div>
-            <label
-              for="product-category"
-              class="mb-2 block text-sm font-medium"
-            >
+            <label for="product-category" class="mb-2 block text-sm font-medium">
               Kategorija
             </label>
 
@@ -1186,9 +1432,7 @@ onMounted(loadDashboard)
               required
               class="w-full rounded-xl border border-stone-200 bg-white px-4 py-3 outline-none focus:border-orange-500"
             >
-              <option value="" disabled>
-                Odaberi kategoriju
-              </option>
+              <option value="" disabled>Odaberi kategoriju</option>
 
               <option
                 v-for="category in restaurant?.categories ?? []"
@@ -1200,12 +1444,8 @@ onMounted(loadDashboard)
             </select>
           </div>
 
-          <!-- Opis -->
           <div>
-            <label
-              for="product-description"
-              class="mb-2 block text-sm font-medium"
-            >
+            <label for="product-description" class="mb-2 block text-sm font-medium">
               Opis proizvoda
             </label>
 
@@ -1218,12 +1458,8 @@ onMounted(loadDashboard)
             ></textarea>
           </div>
 
-          <!-- Cijena -->
           <div>
-            <label
-              for="product-price"
-              class="mb-2 block text-sm font-medium"
-            >
+            <label for="product-price" class="mb-2 block text-sm font-medium">
               Cijena (€)
             </label>
 
@@ -1240,8 +1476,8 @@ onMounted(loadDashboard)
             />
           </div>
 
-          <!-- Postojeća fotografija -->
           <div v-if="currentImageUrl">
+
             <p class="mb-2 text-sm font-medium">
               Trenutačna fotografija
             </p>
@@ -1251,19 +1487,14 @@ onMounted(loadDashboard)
               alt="Trenutačna fotografija proizvoda"
               class="h-28 w-28 rounded-xl object-cover"
             />
+
           </div>
 
-          <!-- Nova fotografija -->
           <div>
-            <label
-              for="product-image"
-              class="mb-2 block text-sm font-medium"
-            >
-              {{
-                currentImageUrl
-                  ? 'Promijeni fotografiju (neobavezno)'
-                  : 'Fotografija proizvoda (neobavezno)'
-              }}
+            <label for="product-image" class="mb-2 block text-sm font-medium">
+              {{ currentImageUrl
+                ? 'Promijeni fotografiju (neobavezno)'
+                : 'Fotografija proizvoda (neobavezno)' }}
             </label>
 
             <input
@@ -1278,25 +1509,17 @@ onMounted(loadDashboard)
               JPG, PNG ili WebP. Maksimalno 5 MB.
             </p>
 
-            <p
-              v-if="selectedImage"
-              class="mt-2 text-sm text-orange-600"
-            >
+            <p v-if="selectedImage" class="mt-2 text-sm text-orange-600">
               Odabrana fotografija: {{ selectedImage.name }}
             </p>
           </div>
 
-          <!-- Greška -->
-          <p
-            v-if="formError"
-            role="alert"
-            class="text-sm text-red-600"
-          >
+          <p v-if="formError" role="alert" class="text-sm text-red-600">
             {{ formError }}
           </p>
 
-          <!-- Gumbi -->
           <div class="flex gap-3 pt-2">
+
             <button
               type="button"
               @click="closeProductForm"
@@ -1308,8 +1531,8 @@ onMounted(loadDashboard)
 
             <button
               type="submit"
-              :disabled="saving || !!formError"
-              class="flex-1 rounded-xl bg-orange-500 px-4 py-3 font-semibold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-50"
+              :disabled="saving"
+              class="flex-1 rounded-xl bg-orange-500 px-4 py-3 font-semibold text-white hover:bg-orange-600 disabled:opacity-50"
             >
               {{
                 saving
@@ -1319,94 +1542,87 @@ onMounted(loadDashboard)
                     : 'Dodaj proizvod'
               }}
             </button>
+
           </div>
         </form>
       </div>
     </div>
-    
-<!-- MODAL ZA KATEGORIJE -->
-<div
-  v-if="showCategoryForm"
-  class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
->
-  <div
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="category-modal-title"
-    class="w-full max-w-md rounded-3xl bg-white p-6 shadow-xl"
-  >
-    <div class="mb-6 flex items-center justify-between">
-      <h3
-        id="category-modal-title"
-        class="text-2xl font-bold"
-      >
-        {{
-          editingCategoryId !== null
-            ? 'Uredi kategoriju'
-            : 'Nova kategorija'
-        }}
-      </h3>
 
-      <button
-        type="button"
-        @click="closeCategoryForm"
-        :disabled="categorySaving"
-        class="text-2xl text-stone-400 disabled:opacity-50"
-        aria-label="Zatvori obrazac"
+    <!-- MODAL KATEGORIJA -->
+
+    <div
+      v-if="showCategoryForm"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="category-modal-title"
+        class="w-full max-w-md rounded-3xl bg-white p-6 shadow-xl"
       >
-        &times;
-      </button>
+        <div class="mb-6 flex items-center justify-between">
+
+          <h3 id="category-modal-title" class="text-2xl font-bold">
+            {{ editingCategoryId !== null ? 'Uredi kategoriju' : 'Nova kategorija' }}
+          </h3>
+
+          <button
+            type="button"
+            @click="closeCategoryForm"
+            :disabled="categorySaving"
+            aria-label="Zatvori obrazac"
+            class="text-2xl text-stone-400 disabled:opacity-50"
+          >
+            &times;
+          </button>
+
+        </div>
+
+        <form @submit.prevent="saveCategory" class="space-y-5">
+
+          <div>
+            <label for="category-name" class="mb-2 block text-sm font-medium">
+              Naziv kategorije
+            </label>
+
+            <input
+              id="category-name"
+              v-model="categoryName"
+              type="text"
+              required
+              maxlength="100"
+              placeholder="npr. Deserti"
+              class="w-full rounded-xl border border-stone-200 px-4 py-3 outline-none focus:border-orange-500"
+            />
+          </div>
+
+          <p v-if="categoryError" role="alert" class="text-sm text-red-600">
+            {{ categoryError }}
+          </p>
+
+          <div class="flex gap-3">
+
+            <button
+              type="button"
+              @click="closeCategoryForm"
+              :disabled="categorySaving"
+              class="flex-1 rounded-xl border border-stone-200 px-4 py-3 font-medium disabled:opacity-50"
+            >
+              Odustani
+            </button>
+
+            <button
+              type="submit"
+              :disabled="categorySaving"
+              class="flex-1 rounded-xl bg-orange-500 px-4 py-3 font-semibold text-white hover:bg-orange-600 disabled:opacity-50"
+            >
+              {{ categorySaving ? 'Spremanje...' : 'Spremi' }}
+            </button>
+
+          </div>
+        </form>
+      </div>
     </div>
-
-    <form @submit.prevent="saveCategory" class="space-y-5">
-      <div>
-        <label
-          for="category-name"
-          class="mb-2 block text-sm font-medium"
-        >
-          Naziv kategorije
-        </label>
-
-        <input
-          id="category-name"
-          v-model="categoryName"
-          type="text"
-          required
-          maxlength="100"
-          placeholder="npr. Deserti"
-          class="w-full rounded-xl border border-stone-200 px-4 py-3 outline-none focus:border-orange-500"
-        />
-      </div>
-
-      <p
-        v-if="categoryError"
-        role="alert"
-        class="text-sm text-red-600"
-      >
-        {{ categoryError }}
-      </p>
-
-      <div class="flex gap-3">
-        <button
-          type="button"
-          @click="closeCategoryForm"
-          :disabled="categorySaving"
-          class="flex-1 rounded-xl border border-stone-200 px-4 py-3 font-medium disabled:opacity-50"
-        >
-          Odustani
-        </button>
-
-        <button
-          type="submit"
-          :disabled="categorySaving"
-          class="flex-1 rounded-xl bg-orange-500 px-4 py-3 font-semibold text-white hover:bg-orange-600 disabled:opacity-50"
-        >
-          {{ categorySaving ? 'Spremanje...' : 'Spremi' }}
-        </button>
-      </div>
-    </form>
-  </div>
-</div>
 
   </div>
 </template>

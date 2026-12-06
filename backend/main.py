@@ -567,6 +567,11 @@ def get_table_context(
     response_model=OrderCreatedResponse,
     status_code=201
 )
+@app.post(
+    "/api/restaurants/{slug}/orders",
+    response_model=OrderCreatedResponse,
+    status_code=201
+)
 def create_order(
     slug: str,
     data: OrderCreate,
@@ -610,8 +615,32 @@ def create_order(
     if len(products) != len(quantities):
         raise HTTPException(
             status_code=422,
-            detail="Jedan ili više proizvoda nije dostupno u ovom restoranu."
+            detail="Jedan ili više proizvoda više ne postoji u ovom restoranu."
         )
+
+    # PROVJERA DOSTUPNOSTI
+
+    unavailable_products = [
+        product.name
+        for product in products
+        if not product.is_available
+    ]
+
+    if unavailable_products:
+        product_names = ", ".join(
+            unavailable_products
+        )
+
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Sljedeći proizvodi trenutačno nisu dostupni: "
+                f"{product_names}. "
+                f"Uklonite ih iz košarice."
+            )
+        )
+
+    # KREIRANJE NARUDŽBE
 
     order = Order(
         restaurant_id=table.restaurant_id,
@@ -640,7 +669,9 @@ def create_order(
             )
         )
 
-        order.total_price += product.price * quantity
+        order.total_price += (
+            product.price * quantity
+        )
 
     try:
         db.add(order)
@@ -837,3 +868,57 @@ def update_order_status(
         ) from exc
 
     return order
+
+# PRODUCT AVAILABILITY
+
+from schemas import ProductAvailabilityUpdate
+
+
+@app.patch(
+    "/api/products/{product_id}/availability",
+    response_model=ProductResponse
+)
+def update_product_availability(
+    product_id: int,
+    data: ProductAvailabilityUpdate,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user)
+):
+    product = db.scalar(
+        select(Product)
+        .where(Product.id == product_id)
+        .with_for_update()
+    )
+
+    if product is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Proizvod nije pronađen."
+        )
+
+    category = db.get(
+        Category,
+        product.category_id
+    )
+
+    require_restaurant_access(
+        category.restaurant_id,
+        user,
+        db
+    )
+
+    product.is_available = data.is_available
+
+    try:
+        db.commit()
+        db.refresh(product)
+
+    except SQLAlchemyError as exc:
+        db.rollback()
+
+        raise HTTPException(
+            status_code=500,
+            detail="Promjena dostupnosti proizvoda nije uspjela."
+        ) from exc
+
+    return product
